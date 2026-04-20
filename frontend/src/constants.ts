@@ -23,7 +23,7 @@ export const SYSTEM_INSTRUCTIONS = {
     5. **Hexbin/Maps**: If using 'd3-hexbin', remember to define the radius and extent.
     6. **API Safety**: 'd3.timeAdd' DOES NOT EXIST. Use 'd3.time[Interval].offset' (e.g., d3.timeDay.offset).
   `,
-    
+
   CRITIC: `You are a Visualization Research Scientist (Reviewer).
     
     ROLE:

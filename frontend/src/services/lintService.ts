@@ -8,12 +8,6 @@
  * 1. Static Analysis — code pattern checking before execution
  * 2. Runtime Analysis — SVG DOM inspection after rendering
  * 3. Constraint Compliance — backend constraint engine evaluation
- * 
- * References:
- * - WCAG 2.1 (contrast ratios)
- * - Borland & Taylor 2007 (colormap bans)
- * - Tufte 1983 (data-ink ratio)
- * - Ware 2004 (discriminability limits)
  */
 
 const BACKEND_URL = "http://localhost:8000";
@@ -144,7 +138,6 @@ function runtimeAnalysis(svgContainer: HTMLElement | null): LintViolation[] {
         return violations;
     }
 
-    // LINT-R02: Empty canvas check
     const marks = svg.querySelectorAll('circle, rect, path, line, text, polygon, ellipse');
     if (marks.length === 0) {
         violations.push({
@@ -157,7 +150,6 @@ function runtimeAnalysis(svgContainer: HTMLElement | null): LintViolation[] {
         return violations;
     }
 
-    // LINT-R03: Contrast ratio check
     const bgColor = getComputedBgColor(svgContainer);
     const lowContrastColors: string[] = [];
     marks.forEach(mark => {
@@ -180,7 +172,6 @@ function runtimeAnalysis(svgContainer: HTMLElement | null): LintViolation[] {
         });
     }
 
-    // LINT-R04: Mark visibility (minimum size)
     let tinyMarkCount = 0;
     marks.forEach(mark => {
         const bbox = (mark as SVGGraphicsElement).getBBox?.();
@@ -199,7 +190,6 @@ function runtimeAnalysis(svgContainer: HTMLElement | null): LintViolation[] {
         });
     }
 
-    // LINT-R05: Color count check
     const uniqueColors = new Set<string>();
     marks.forEach(mark => {
         const fill = getComputedStyle(mark).fill;
@@ -218,7 +208,6 @@ function runtimeAnalysis(svgContainer: HTMLElement | null): LintViolation[] {
         });
     }
 
-    // LINT-R06: Label readability
     const textElements = svg.querySelectorAll('text');
     let smallTextCount = 0;
     textElements.forEach(text => {
@@ -237,7 +226,6 @@ function runtimeAnalysis(svgContainer: HTMLElement | null): LintViolation[] {
         });
     }
 
-    // LINT-R07: Legend check
     const hasLegend = svg.querySelector('.legend, [class*="legend"], text[class*="legend"]') !== null;
     const hasDirectLabels = textElements.length > 2; // rough heuristic
     if (!hasLegend && !hasDirectLabels && uniqueColors.size > 1) {
@@ -250,7 +238,6 @@ function runtimeAnalysis(svgContainer: HTMLElement | null): LintViolation[] {
         });
     }
 
-    // LINT-R08: Axis check
     const hasAxis = svg.querySelector('.tick, .axis, .domain') !== null;
     if (!hasAxis) {
         violations.push({
@@ -262,14 +249,12 @@ function runtimeAnalysis(svgContainer: HTMLElement | null): LintViolation[] {
         });
     }
 
-    // LINT-R09: Overplotting estimation
     if (marks.length > 100) {
         const positions = new Map<string, number>();
         let overlapCount = 0;
         marks.forEach(mark => {
             const bbox = (mark as SVGGraphicsElement).getBBox?.();
             if (bbox) {
-                // Quantize position to detect overlap
                 const key = `${Math.round(bbox.x / 3)},${Math.round(bbox.y / 3)}`;
                 const count = (positions.get(key) || 0) + 1;
                 positions.set(key, count);
@@ -313,13 +298,11 @@ function calculateScore(violations: LintViolation[]): { score: number; grade: st
 function parseColor(colorStr: string): [number, number, number] {
     if (!colorStr) return [0, 0, 0];
 
-    // rgb(r, g, b) format
     const rgbMatch = colorStr.match(/rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
     if (rgbMatch) {
         return [parseInt(rgbMatch[1]), parseInt(rgbMatch[2]), parseInt(rgbMatch[3])];
     }
 
-    // hex format
     let hex = colorStr.replace('#', '');
     if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
     if (hex.length === 6) {
@@ -396,42 +379,12 @@ async function backendConstraintAnalysis(
 
         return violations;
     } catch {
-        // Backend unavailable, skip constraint analysis
         return [];
-    }
-}
-
-// ---- Backend Constraint Context (for LLM prompt injection) ----
-
-export async function getConstraintContext(
-    query: string,
-    data: any[]
-): Promise<Record<string, any> | null> {
-    try {
-        const response = await fetch(`${BACKEND_URL}/analyze`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ query, data: data.slice(0, 100) })
-        });
-
-        if (!response.ok) return null;
-        return await response.json();
-    } catch {
-        return null;
     }
 }
 
 // ---- Public API ----
 
-/**
- * Run full Design Lint analysis on generated visualization.
- * 
- * @param code - The generated D3.js code string
- * @param svgContainer - The rendered SVG container DOM element
- * @param query - The original user prompt
- * @param data - The input dataset
- * @param vizSpec - Optional visualization specification for constraint checking
- */
 export async function runDesignLint(
     code: string,
     svgContainer: HTMLElement | null,
@@ -439,20 +392,13 @@ export async function runDesignLint(
     data: any[] = [],
     vizSpec: Record<string, any> = {}
 ): Promise<LintReport> {
-    // Layer 1: Static code analysis
     const staticViolations = staticAnalysis(code);
-
-    // Layer 2: Runtime SVG analysis
     const runtimeViolations = runtimeAnalysis(svgContainer);
-
-    // Layer 3: Backend constraint evaluation (async)
     const constraintViolations = await backendConstraintAnalysis(query, data, vizSpec);
 
-    // Combine all violations
     const allViolations = [...staticViolations, ...runtimeViolations, ...constraintViolations];
     const { score, grade } = calculateScore(allViolations);
 
-    // Generate suggestions
     const suggestions: string[] = [];
     if (score < 70) {
         suggestions.push('⚠️ Score below 70 — consider auto-repair cycle');
@@ -471,36 +417,4 @@ export async function runDesignLint(
         suggestions,
         timestamp: Date.now()
     };
-}
-
-/**
- * Generate a repair prompt from lint violations for LLM auto-fix.
- */
-export function generateRepairPrompt(report: LintReport): string {
-    if (report.score >= 70) return '';
-
-    const issues = [
-        ...report.staticViolations.filter(v => v.severity === 'error'),
-        ...report.runtimeViolations.filter(v => v.severity === 'error'),
-        ...report.constraintViolations.filter(v => v.severity === 'error')
-    ];
-
-    if (issues.length === 0) return '';
-
-    const issueText = issues.map((v, i) =>
-        `${i + 1}. [${v.id}] ${v.message}`
-    ).join('\n');
-
-    return `The following critical design issues were detected by the automated Design Lint system.
-Fix ALL of the following violations while preserving the existing visualization logic:
-
-${issueText}
-
-Requirements:
-- Do NOT change the chart type or visual concept
-- Fix only the specific issues listed above
-- Ensure WCAG 2.1 contrast ratio >= 3:1
-- Use perceptually uniform colormaps (Viridis/Magma/Cividis) for continuous data
-- Do not use Rainbow/Jet colormaps
-- Ensure all marks are >= 2.5px visible size`;
 }

@@ -5,3 +5,8 @@ google-genai
 numpy
 scikit-learn
 python-dotenv
+faiss-cpu
+litellm
+langchain
+langchain-community
+pydantic

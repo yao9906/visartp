@@ -10,12 +10,21 @@ interface D3RendererProps {
   data: any;
   isLoading?: boolean;
   onHover?: (category: string | null) => void;
+  onError?: (error: string | null) => void;
   hoveredCategory?: string | null;
 }
 
-const D3Renderer: React.FC<D3RendererProps> = ({ code, containerId, title, data, isLoading, onHover, hoveredCategory }) => {
+const D3Renderer: React.FC<D3RendererProps> = ({ code, containerId, title, data, isLoading, onHover, onError, hoveredCategory }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const renderTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Clear timers on unmount
+  useEffect(() => {
+    return () => {
+      if (renderTimerRef.current) clearTimeout(renderTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!containerRef.current || !code) return;
@@ -37,11 +46,20 @@ const D3Renderer: React.FC<D3RendererProps> = ({ code, containerId, title, data,
     const render = () => {
       if (!containerRef.current) return;
       const { clientWidth: width, clientHeight: height } = containerRef.current;
-      if (width === 0 || height === 0) { setTimeout(render, 100); return; }
+      
+      // If container not ready, retry
+      if (width === 0 || height === 0) { 
+        renderTimerRef.current = setTimeout(render, 100); 
+        return; 
+      }
+      
+      // Cleanup previous state
+      if (renderTimerRef.current) clearTimeout(renderTimerRef.current);
       containerRef.current.innerHTML = '';
+      setError(null);
 
       try {
-        const clonedData = JSON.parse(JSON.stringify(data));
+        const clonedData = JSON.parse(JSON.stringify(data || []));
         const d3WithPlugins = { ...d3, hexbin, scalePower: d3.scalePow };
 
         let executeCode;
@@ -50,18 +68,26 @@ const D3Renderer: React.FC<D3RendererProps> = ({ code, containerId, title, data,
             "use strict";
             try { ${code} } catch (e) { console.error("D3 Runtime Error:", e); throw e; }
           `);
+          executeCode(d3WithPlugins, containerId, clonedData, onHover, width, height);
         } catch (syntaxErr) {
-          setError('Syntax Error: ' + (syntaxErr as any).message);
+          const msg = 'Syntax Error: ' + (syntaxErr as any).message;
+          setError(msg);
+          if (onError) onError(msg);
           return;
         }
-        executeCode(d3WithPlugins, containerId, clonedData, onHover, width, height);
       } catch (err: any) {
         console.error(`D3 Execution Error [${containerId}]:`, err);
         setError(err.message);
+        if (onError) onError(err.message);
       }
     };
+
     render();
-  }, [code, containerId, data]);
+
+    return () => {
+      if (renderTimerRef.current) clearTimeout(renderTimerRef.current);
+    };
+  }, [code, containerId, data, onHover]);
 
   return (
     <div style={{
